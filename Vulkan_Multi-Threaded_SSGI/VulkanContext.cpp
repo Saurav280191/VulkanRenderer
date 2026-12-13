@@ -246,6 +246,12 @@ QueueFamilyIndices VulkanContext::FindQueueFamilies(VkPhysicalDevice _device) co
         VkBool32 presentSupported = VK_FALSE;
         vkGetPhysicalDeviceSurfaceSupportKHR(_device, i, mSurface, &presentSupported);
 
+        spdlog::debug("[Vulkan] Queue family {}: {} queue(s), present: {}, flags: {}",
+            i,
+            queueFamilyProperties[i].queueCount,
+            presentSupported ? "yes" : "no",
+            string_VkQueueFlags(queueFamilyProperties[i].queueFlags));
+
         // Best case: one family does both, so stop searching
         if (hasGraphics && presentSupported)
         {
@@ -360,7 +366,7 @@ bool VulkanContext::PickPhysicalDevice()
         if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
         {
             chosenDevice = device;
-            break;
+            break; // Comment out to log every GPU (a later discrete GPU would then be chosen instead)
         }
 
         if (chosenDevice == VK_NULL_HANDLE)
@@ -458,7 +464,9 @@ bool VulkanContext::CreateSwapchain()
     std::vector<VkPresentModeKHR> presentModes(presentModeCount);
     vkGetPhysicalDeviceSurfacePresentModesKHR(mPhysicalDevice, mSurface, &presentModeCount, presentModes.data());
 
+    // FIFO (classic vsync) is always available, so use it as the fallback
     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    // Prefer MAILBOX if available: no tearing, low latency
     for (const auto& mode : presentModes)
     {
         if (mode == VK_PRESENT_MODE_MAILBOX_KHR)
@@ -468,6 +476,7 @@ bool VulkanContext::CreateSwapchain()
         }
     }
 
+    // UINT32_MAX means the window lets us choose the size (TODO: use the real framebuffer size)
     VkExtent2D extent = capabilities.currentExtent;
     if (capabilities.currentExtent.width == UINT32_MAX)
     {
@@ -475,6 +484,7 @@ bool VulkanContext::CreateSwapchain()
         extent.height = 720;
     }
 
+    // One more than the minimum so we don't wait on the driver; 0 max means no limit
     uint32_t imageCount = capabilities.minImageCount + 1;
     if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount)
     {
@@ -496,6 +506,7 @@ bool VulkanContext::CreateSwapchain()
     createInfo.clipped = VK_TRUE;
     createInfo.oldSwapchain = VK_NULL_HANDLE;
 
+    // Exclusive is faster; concurrent is only needed when two queue families use the images
     uint32_t queueFamilyIndices[] = { mGraphicsQueueFamily, mPresentQueueFamily };
     if (mGraphicsQueueFamily != mPresentQueueFamily)
     {
@@ -508,11 +519,14 @@ bool VulkanContext::CreateSwapchain()
         createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     }
 
-    if (vkCreateSwapchainKHR(mDevice, &createInfo, nullptr, &mSwapChain) != VK_SUCCESS)
+    VkResult result = vkCreateSwapchainKHR(mDevice, &createInfo, nullptr, &mSwapChain);
+    if (result != VK_SUCCESS)
     {
+        spdlog::error("[Vulkan] vkCreateSwapchainKHR failed: {}", string_VkResult(result));
         return false;
     }
 
+    // The driver may create more images than requested, so read the real count back
     vkGetSwapchainImagesKHR(mDevice, mSwapChain, &imageCount, nullptr);
     mSwapchainImages.resize(imageCount);
     vkGetSwapchainImagesKHR(mDevice, mSwapChain, &imageCount, mSwapchainImages.data());
@@ -521,6 +535,9 @@ bool VulkanContext::CreateSwapchain()
     mSwapchainExtent = extent;
 
     mSwapchainImageViews.resize(mSwapchainImages.size());
+
+    // One view per image: how shaders and attachments see it. 
+    // The swapchain owns the images, we own the views
     for (size_t i = 0; i < mSwapchainImages.size(); ++i)
     {
         VkImageViewCreateInfo viewInfo{};

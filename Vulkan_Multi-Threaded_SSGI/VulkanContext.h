@@ -8,6 +8,7 @@ struct QueueFamilyIndices
 {
 	std::optional<uint32_t> graphics;
 	std::optional<uint32_t> present;
+	// Later: compute and transfer, for async compute and background uploads
 
 	bool IsComplete() const
 	{
@@ -130,6 +131,5 @@ private:
 	std::vector<VkImageView> mSwapchainImageViews;
 	uint32_t mGraphicsQueueFamily = 0;
 	uint32_t mPresentQueueFamily = 0;
-
 };
 

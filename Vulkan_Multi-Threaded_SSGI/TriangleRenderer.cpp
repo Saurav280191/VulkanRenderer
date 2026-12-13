@@ -138,7 +138,11 @@ void TriangleRenderer::DrawFrame()
     vkResetFences(mContext.GetDevice(), 1, &mInFlightFence);
 
     uint32_t imageIndex = 0;
-    VkResult result = vkAcquireNextImageKHR(mContext.GetDevice(), mContext.GetSwapchain(), UINT64_MAX, mImageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+    
+    VkResult result = vkAcquireNextImageKHR(mContext.GetDevice(), 
+        mContext.GetSwapchain(), UINT64_MAX, 
+        mImageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
     {
         return;
