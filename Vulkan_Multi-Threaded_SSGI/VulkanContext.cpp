@@ -2,6 +2,7 @@
 #include <vector>
 #include <set>
 #include <iostream>
+#include <algorithm>
 
 #include <cstring>
 #include <vulkan/vk_enum_string_helper.h>
@@ -18,18 +19,7 @@ VulkanContext::~VulkanContext()
             vkDestroyRenderPass(mDevice, mRenderPass, nullptr);
         }
 
-        for (VkImageView view : mSwapchainImageViews)
-        {
-            if (view != VK_NULL_HANDLE)
-            {
-                vkDestroyImageView(mDevice, view, nullptr);
-            }
-        }
-
-        if (mSwapChain != VK_NULL_HANDLE)
-        {
-            vkDestroySwapchainKHR(mDevice, mSwapChain, nullptr);
-        }
+        DestroySwapchainResources();
 
         vkDestroyDevice(mDevice, nullptr);
     }
@@ -57,6 +47,8 @@ VulkanContext::~VulkanContext()
 
 bool VulkanContext::Init(Window& _window)
 {
+    mWindow = &_window;
+
     if (!CreateInstance())
     {
         return false;
@@ -98,7 +90,9 @@ bool VulkanContext::Init(Window& _window)
 void VulkanContext::WaitIdle()
 {
     if (mDevice != VK_NULL_HANDLE)
+    {
         vkDeviceWaitIdle(mDevice);
+    }
 }
 
 bool VulkanContext::CreateBuffer(VkDeviceSize _size, 
@@ -450,7 +444,8 @@ bool VulkanContext::CreateSwapchain()
     VkSurfaceFormatKHR surfaceFormat = formats[0];
     for (const auto& format : formats)
     {
-        if (format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+        if (format.format == VK_FORMAT_B8G8R8A8_SRGB 
+            && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
         {
             surfaceFormat = format;
             break;
@@ -467,6 +462,8 @@ bool VulkanContext::CreateSwapchain()
     // FIFO (classic vsync) is always available, so use it as the fallback
     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
     // Prefer MAILBOX if available: no tearing, low latency
+    // If a newer frame finishes before the next refresh, 
+    // it replaces the waiting one (the older frame is never shown)
     for (const auto& mode : presentModes)
     {
         if (mode == VK_PRESENT_MODE_MAILBOX_KHR)
@@ -480,8 +477,14 @@ bool VulkanContext::CreateSwapchain()
     VkExtent2D extent = capabilities.currentExtent;
     if (capabilities.currentExtent.width == UINT32_MAX)
     {
-        extent.width = 1280;
-        extent.height = 720;
+        int width = 0;
+        int height = 0;
+        glfwGetFramebufferSize(mWindow->GetHandle(), &width, &height);
+
+        extent.width = std::clamp(static_cast<uint32_t>(width),
+            capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+        extent.height = std::clamp(static_cast<uint32_t>(height),
+            capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
     }
 
     // One more than the minimum so we don't wait on the driver; 0 max means no limit
@@ -620,6 +623,50 @@ uint32_t VulkanContext::FindMemoryType(uint32_t _typeFilter, VkMemoryPropertyFla
     }
 
     throw std::runtime_error("Failed to find suitable memory type!");
+}
+
+void VulkanContext::DestroySwapchainResources()
+{
+    for (VkImageView view : mSwapchainImageViews)
+    {
+        if (view != VK_NULL_HANDLE)
+        {
+            vkDestroyImageView(mDevice, view, nullptr);
+        }
+    }
+
+    mSwapchainImageViews.clear();
+    mSwapchainImages.clear();
+
+    if (mSwapChain != VK_NULL_HANDLE)
+    {
+        vkDestroySwapchainKHR(mDevice, mSwapChain, nullptr);
+        mSwapChain = VK_NULL_HANDLE;
+    }
+}
+
+bool VulkanContext::RecreateSwapchain()
+{
+    int width = 0;
+    int height = 0;
+    
+    glfwGetFramebufferSize(mWindow->GetHandle(), &width, &height);
+    
+    while (width == 0 || height == 0)
+    {
+        if (mWindow->ShouldClose())
+        {
+            return false;
+        }
+    
+        glfwWaitEvents();
+        glfwGetFramebufferSize(mWindow->GetHandle(), &width, &height);
+    }
+
+    WaitIdle();
+    DestroySwapchainResources();
+    
+    return CreateSwapchain();
 }
 
 #pragma region Validation Layer Functions and Variables

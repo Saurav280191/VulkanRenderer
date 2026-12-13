@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <spdlog/spdlog.h>
+#include <vulkan/vk_enum_string_helper.h>
 
 TriangleRenderer::TriangleRenderer(VulkanContext& _context)
     : mContext(_context)
@@ -135,18 +136,26 @@ void TriangleRenderer::Update()
 void TriangleRenderer::DrawFrame()
 {
     vkWaitForFences(mContext.GetDevice(), 1, &mInFlightFence, VK_TRUE, UINT64_MAX);
-    vkResetFences(mContext.GetDevice(), 1, &mInFlightFence);
 
     uint32_t imageIndex = 0;
     
     VkResult result = vkAcquireNextImageKHR(mContext.GetDevice(), 
         mContext.GetSwapchain(), UINT64_MAX, 
         mImageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+    
+    if (result == VK_ERROR_OUT_OF_DATE_KHR)
+    {
+        RecreateSwapchain();
+        return;
+    }
 
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
     {
+        spdlog::error("[Vulkan] vkAcquireNextImageKHR failed: {}", string_VkResult(result));
         return;
     }
+    
+    vkResetFences(mContext.GetDevice(), 1, &mInFlightFence);
 
     vkResetCommandBuffer(mCommandBuffers[0], 0);
     VkCommandBufferBeginInfo beginInfo{};
@@ -166,6 +175,18 @@ void TriangleRenderer::DrawFrame()
     vkCmdBeginRenderPass(mCommandBuffers[0], &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(mCommandBuffers[0], VK_PIPELINE_BIND_POINT_GRAPHICS, mPipeline);
     
+    VkExtent2D extent = mContext.GetSwapchainExtent();
+
+    VkViewport viewport{};
+    viewport.width = static_cast<float>(extent.width);
+    viewport.height = static_cast<float>(extent.height);
+    viewport.maxDepth = 1.0f;
+    vkCmdSetViewport(mCommandBuffers[0], 0, 1, &viewport);
+
+    VkRect2D scissor{};
+    scissor.extent = extent;
+    vkCmdSetScissor(mCommandBuffers[0], 0, 1, &scissor);
+
     VkBuffer buffers[] = { mVertexBuffer };
     VkDeviceSize offsets[] = { 0 };
     vkCmdBindVertexBuffers(mCommandBuffers[0], 0, 1, buffers, offsets);
@@ -199,7 +220,46 @@ void TriangleRenderer::DrawFrame()
     presentInfo.pSwapchains = &swapchain;
     presentInfo.pImageIndices = &imageIndex;
 
-    vkQueuePresentKHR(mContext.GetPresentQueue(), &presentInfo);
+    VkResult presentResult = vkQueuePresentKHR(mContext.GetPresentQueue(), &presentInfo);
+
+    Window& window = mContext.GetWindow();
+    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR
+        || presentResult == VK_SUBOPTIMAL_KHR
+        || window.WasResized())
+    {
+        window.ResetResizedFlag();
+        RecreateSwapchain();
+    }
+    else if (presentResult != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkQueuePresentKHR failed: {}", string_VkResult(presentResult));
+    }
+}
+
+void TriangleRenderer::DestroyFramebuffers()
+{
+    for (VkFramebuffer framebuffer : mFramebuffers)
+    {
+        if (framebuffer != VK_NULL_HANDLE)
+        {
+            vkDestroyFramebuffer(mContext.GetDevice(), framebuffer, nullptr);
+        }
+    }
+
+    mFramebuffers.clear();
+}
+
+void TriangleRenderer::RecreateSwapchain()
+{
+    vkDeviceWaitIdle(mContext.GetDevice());
+    DestroyFramebuffers();
+
+    if (!mContext.RecreateSwapchain())
+    {
+        return;
+    }
+
+    CreateFramebuffers();
 }
 
 bool TriangleRenderer::CreateGraphicsPipeline()
@@ -282,24 +342,16 @@ bool TriangleRenderer::CreateGraphicsPipeline()
     inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     inputAssembly.primitiveRestartEnable = VK_FALSE;
 
-    VkViewport viewport{};
-    viewport.x = 0.0f;
-    viewport.y = 0.0f;
-    viewport.width = static_cast<float>(mContext.GetSwapchainExtent().width);
-    viewport.height = static_cast<float>(mContext.GetSwapchainExtent().height);
-    viewport.minDepth = 0.0f;
-    viewport.maxDepth = 1.0f;
-
-    VkRect2D scissor{};
-    scissor.offset = {0, 0};
-    scissor.extent = mContext.GetSwapchainExtent();
-
     VkPipelineViewportStateCreateInfo viewportState{};
     viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
     viewportState.viewportCount = 1;
-    viewportState.pViewports = &viewport;
     viewportState.scissorCount = 1;
-    viewportState.pScissors = &scissor;
+    
+    std::array<VkDynamicState, 2> dynamicStates = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo dynamicState{};
+    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
+    dynamicState.pDynamicStates = dynamicStates.data();
 
     VkPipelineRasterizationStateCreateInfo rasterizer{};
     rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
@@ -336,6 +388,7 @@ bool TriangleRenderer::CreateGraphicsPipeline()
     pipelineInfo.pRasterizationState = &rasterizer;
     pipelineInfo.pMultisampleState = &multisampling;
     pipelineInfo.pColorBlendState = &colorBlending;
+    pipelineInfo.pDynamicState = &dynamicState;
     pipelineInfo.layout = mPipelineLayout;
     pipelineInfo.renderPass = mContext.GetRenderPass();
     pipelineInfo.subpass = 0;

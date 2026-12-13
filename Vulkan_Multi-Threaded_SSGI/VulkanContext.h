@@ -37,6 +37,8 @@ public:
 		VkBuffer& _buffer, 
 		VkDeviceMemory& _bufferMemory);
 
+	bool RecreateSwapchain();
+
 #pragma region Getters
 	VkDevice GetDevice() const { return mDevice; }
 	VkQueue GetGraphicsQueue() const { return mGraphicsQueue; }
@@ -51,6 +53,8 @@ public:
 	const std::vector<VkImageView>& GetSwapchainImageViews() const { return mSwapchainImageViews; }
 	uint32_t GetGraphicsQueueFamily() const { return mGraphicsQueueFamily; }
 	uint32_t GetPresentQueueFamily() const { return mPresentQueueFamily; }
+
+	Window& GetWindow() { return *mWindow; }
 #pragma endregion
 
 private:
@@ -88,6 +92,8 @@ private:
 	// Helper function to find a memory type index that matches the filter and required properties
 	uint32_t FindMemoryType(uint32_t _typeFilter, VkMemoryPropertyFlags _properties);
 	
+	void DestroySwapchainResources();
+
 #pragma region Validation Layer Functions and Variables
 	
 	// Returns true if VK_LAYER_KHRONOS_validation is installed
@@ -131,5 +137,7 @@ private:
 	std::vector<VkImageView> mSwapchainImageViews;
 	uint32_t mGraphicsQueueFamily = 0;
 	uint32_t mPresentQueueFamily = 0;
+
+	Window* mWindow = nullptr;
 };
 

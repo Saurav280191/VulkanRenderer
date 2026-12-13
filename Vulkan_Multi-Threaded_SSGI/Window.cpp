@@ -28,6 +28,14 @@ bool Window::Init()
 
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	mWindowPtr = glfwCreateWindow(mWidth, mHeight, mTitle.c_str(), nullptr, nullptr);
+	if (mWindowPtr == nullptr)
+	{
+		spdlog::error("glfwCreateWindow failed.");
+		return false;
+	}
+
+	glfwSetWindowUserPointer(mWindowPtr, this);
+	glfwSetFramebufferSizeCallback(mWindowPtr, FramebufferResizeCallback);
 
 	return (mWindowPtr != nullptr);
 }
@@ -40,4 +48,10 @@ void Window::PollEvents()
 bool Window::ShouldClose() const
 {
 	return glfwWindowShouldClose(mWindowPtr);
+}
+
+void Window::FramebufferResizeCallback(GLFWwindow* _window, int _width, int _height)
+{
+	Window* self = static_cast<Window*>(glfwGetWindowUserPointer(_window));
+	self->mResized = true;
 }

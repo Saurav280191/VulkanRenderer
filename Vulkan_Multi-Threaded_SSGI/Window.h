@@ -27,9 +27,15 @@ public:
 		return mWindowPtr;
 	}
 
+	bool WasResized() const { return mResized; }
+	void ResetResizedFlag() { mResized = false; }
+
 private:
 	int mWidth;
 	int mHeight;
 	std::string mTitle;
 	GLFWwindow* mWindowPtr = nullptr;
+
+	bool mResized = false;
+	static void FramebufferResizeCallback(GLFWwindow* _window, int _width, int _height);
 };

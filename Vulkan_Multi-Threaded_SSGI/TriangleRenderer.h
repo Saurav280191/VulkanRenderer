@@ -46,6 +46,9 @@ private:
     // Destroys the old pipeline and shader modules, then builds new ones from the new SPIR-V
     void ReloadShadersAndPipeline();
 
+    void DestroyFramebuffers();
+    void RecreateSwapchain();
+
     VulkanContext&                  mContext;
     VkPipelineLayout                mPipelineLayout = VK_NULL_HANDLE;
     VkPipeline                      mPipeline = VK_NULL_HANDLE;
