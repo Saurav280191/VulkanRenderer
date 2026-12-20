@@ -12,26 +12,36 @@
 TriangleRenderer::TriangleRenderer(VulkanContext& _context)
     : mContext(_context)
 {
+    // Find the shader files
     auto shaderDir = std::filesystem::current_path() / "Resources" / "Shaders";
     mVertShaderGlslPath = shaderDir / "triangle.vert";
     mFragShaderGlslPath = shaderDir / "triangle.frag";
     mVertShaderSpvPath = shaderDir / "triangle.vert.spv";
     mFragShaderSpvPath = shaderDir / "triangle.frag.spv";
 
+    // Remember when the shader files were last saved
     mLastVertTimestamp = std::filesystem::last_write_time(mVertShaderGlslPath);
     mLastFragTimestamp = std::filesystem::last_write_time(mFragShaderGlslPath);
 
+    // Build the pipeline: how to draw
     CreateGraphicsPipeline();
+    // Build the framebuffers: where to draw(one per swapchain)
     CreateFramebuffers();
+    // Create the command pool: memory for command buffers
     CreateCommandPool();
 
-    vertices = {
-    {{0.0f, -0.5f}},
-    {{0.5f, 0.5f}},
-    {{-0.5f, 0.5f}} };
+    // Define the vertices
+    mVertices = {
+        {{0.0f, -0.5f}},
+        {{0.5f, 0.5f}},
+        {{-0.5f, 0.5f}} 
+    };
 
+    // Upload them to GPU buffers
     CreateVertexBuffer();
+    // Allocate the command buffers that each frame records into
     CreateCommandBuffers();
+    // Create the sync object: the semaphores and fence that make CPU, GPU, and screen take turns.
     CreateSyncObjects();
 }
 
@@ -42,26 +52,15 @@ TriangleRenderer::~TriangleRenderer()
         vkDeviceWaitIdle(mContext.GetDevice());
     }
 
-    for (auto framebuffer : mFramebuffers)
-    {
-        if (framebuffer != VK_NULL_HANDLE)
-            vkDestroyFramebuffer(mContext.GetDevice(), framebuffer, nullptr);
-    }
+    DestroyFramebuffers();
 
-    if (mInFlightFence != VK_NULL_HANDLE)
-    {
-        vkDestroyFence(mContext.GetDevice(), mInFlightFence, nullptr);
-    }
-
-	if (mRenderFinishedSemaphore != VK_NULL_HANDLE)
+	for(FrameData& frame : mFrames)
 	{
-		vkDestroySemaphore(mContext.GetDevice(), mRenderFinishedSemaphore, nullptr);
+		vkDestroySemaphore(mContext.GetDevice(), frame.imageAvailable, nullptr);
+        vkDestroyFence(mContext.GetDevice(), frame.inFlightFence, nullptr);
 	}
 
-	if (mImageAvailableSemaphore != VK_NULL_HANDLE) 
-    {
-		vkDestroySemaphore(mContext.GetDevice(), mImageAvailableSemaphore, nullptr);
-	}
+    DestroyRenderFinishedSemaphores();
 
 	if (mCommandPool != VK_NULL_HANDLE) 
     { 
@@ -135,13 +134,15 @@ void TriangleRenderer::Update()
 
 void TriangleRenderer::DrawFrame()
 {
-    vkWaitForFences(mContext.GetDevice(), 1, &mInFlightFence, VK_TRUE, UINT64_MAX);
+    VkDevice device = mContext.GetDevice();
+    FrameData& frame = mFrames[mCurrentFrame];
+
+    vkWaitForFences(device, 1, &frame.inFlightFence, VK_TRUE, UINT64_MAX);
 
     uint32_t imageIndex = 0;
     
-    VkResult result = vkAcquireNextImageKHR(mContext.GetDevice(), 
-        mContext.GetSwapchain(), UINT64_MAX, 
-        mImageAvailableSemaphore, VK_NULL_HANDLE, &imageIndex);
+    VkResult result = vkAcquireNextImageKHR(device, mContext.GetSwapchain(), UINT64_MAX,
+        frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
     
     if (result == VK_ERROR_OUT_OF_DATE_KHR)
     {
@@ -155,67 +156,40 @@ void TriangleRenderer::DrawFrame()
         return;
     }
     
-    vkResetFences(mContext.GetDevice(), 1, &mInFlightFence);
 
-    vkResetCommandBuffer(mCommandBuffers[0], 0);
-    VkCommandBufferBeginInfo beginInfo{};
-    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    vkBeginCommandBuffer(mCommandBuffers[0], &beginInfo);
+    vkResetCommandBuffer(frame.commandBuffer, 0);
+    if (!RecordCommandBuffer(frame.commandBuffer, imageIndex))
+    {
+        return;
+    }
 
-    VkClearValue clearColor = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
-    VkRenderPassBeginInfo renderPassInfo{};
-    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    renderPassInfo.renderPass = mContext.GetRenderPass();
-    renderPassInfo.framebuffer = mFramebuffers[imageIndex];
-    renderPassInfo.renderArea.offset = {0, 0};
-    renderPassInfo.renderArea.extent = mContext.GetSwapchainExtent();
-    renderPassInfo.clearValueCount = 1;
-    renderPassInfo.pClearValues = &clearColor;
-
-    vkCmdBeginRenderPass(mCommandBuffers[0], &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
-    vkCmdBindPipeline(mCommandBuffers[0], VK_PIPELINE_BIND_POINT_GRAPHICS, mPipeline);
-    
-    VkExtent2D extent = mContext.GetSwapchainExtent();
-
-    VkViewport viewport{};
-    viewport.width = static_cast<float>(extent.width);
-    viewport.height = static_cast<float>(extent.height);
-    viewport.maxDepth = 1.0f;
-    vkCmdSetViewport(mCommandBuffers[0], 0, 1, &viewport);
-
-    VkRect2D scissor{};
-    scissor.extent = extent;
-    vkCmdSetScissor(mCommandBuffers[0], 0, 1, &scissor);
-
-    VkBuffer buffers[] = { mVertexBuffer };
-    VkDeviceSize offsets[] = { 0 };
-    vkCmdBindVertexBuffers(mCommandBuffers[0], 0, 1, buffers, offsets);
-
-    vkCmdDraw(mCommandBuffers[0], 3, 1, 0, 0);
-    vkCmdEndRenderPass(mCommandBuffers[0]);
-    vkEndCommandBuffer(mCommandBuffers[0]);
+    VkSemaphore renderFinished = mRenderFinished[imageIndex];
+    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 
     VkSubmitInfo submitInfo{};
     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    VkSemaphore waitSemaphores[] = { mImageAvailableSemaphore };
-    VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
     submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = waitSemaphores;
-    submitInfo.pWaitDstStageMask = waitStages;
+    submitInfo.pWaitSemaphores = &frame.imageAvailable;
+    submitInfo.pWaitDstStageMask = &waitStage;
     submitInfo.commandBufferCount = 1;
-    submitInfo.pCommandBuffers = mCommandBuffers.data();
-    VkSemaphore signalSemaphores[] = { mRenderFinishedSemaphore };
+    submitInfo.pCommandBuffers = &frame.commandBuffer;
     submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores = signalSemaphores;
+    submitInfo.pSignalSemaphores = &renderFinished;
 
-    vkQueueSubmit(mContext.GetGraphicsQueue(), 1, &submitInfo, mInFlightFence);
+    vkResetFences(device, 1, &frame.inFlightFence);
+    result = vkQueueSubmit(mContext.GetGraphicsQueue(), 1, &submitInfo, frame.inFlightFence);
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkQueueSubmit failed: {}", string_VkResult(result));
+        return;
+    }
 
     VkSwapchainKHR swapchain = mContext.GetSwapchain();
 
     VkPresentInfoKHR presentInfo{};
     presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores = signalSemaphores;
+    presentInfo.pWaitSemaphores = &renderFinished;
     presentInfo.swapchainCount = 1;
     presentInfo.pSwapchains = &swapchain;
     presentInfo.pImageIndices = &imageIndex;
@@ -223,9 +197,8 @@ void TriangleRenderer::DrawFrame()
     VkResult presentResult = vkQueuePresentKHR(mContext.GetPresentQueue(), &presentInfo);
 
     Window& window = mContext.GetWindow();
-    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR
-        || presentResult == VK_SUBOPTIMAL_KHR
-        || window.WasResized())
+
+    if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_SUBOPTIMAL_KHR || window.WasResized())
     {
         window.ResetResizedFlag();
         RecreateSwapchain();
@@ -234,19 +207,8 @@ void TriangleRenderer::DrawFrame()
     {
         spdlog::error("[Vulkan] vkQueuePresentKHR failed: {}", string_VkResult(presentResult));
     }
-}
 
-void TriangleRenderer::DestroyFramebuffers()
-{
-    for (VkFramebuffer framebuffer : mFramebuffers)
-    {
-        if (framebuffer != VK_NULL_HANDLE)
-        {
-            vkDestroyFramebuffer(mContext.GetDevice(), framebuffer, nullptr);
-        }
-    }
-
-    mFramebuffers.clear();
+    mCurrentFrame = (mCurrentFrame + 1) % kMaxFramesInFlight;
 }
 
 void TriangleRenderer::RecreateSwapchain()
@@ -260,6 +222,12 @@ void TriangleRenderer::RecreateSwapchain()
     }
 
     CreateFramebuffers();
+
+    if (mRenderFinished.size() != mContext.GetSwapchainImages().size())
+    {
+        DestroyRenderFinishedSemaphores();
+        CreateRenderFinishedSemaphores();
+    }
 }
 
 bool TriangleRenderer::CreateGraphicsPipeline()
@@ -415,7 +383,9 @@ bool TriangleRenderer::CreateFramebuffers()
         framebufferInfo.layers = 1;
 
         if (vkCreateFramebuffer(mContext.GetDevice(), &framebufferInfo, nullptr, &mFramebuffers[i]) != VK_SUCCESS)
+        {
             return false;
+        }
     }
 
     return true;
@@ -433,19 +403,33 @@ bool TriangleRenderer::CreateCommandPool()
 
 bool TriangleRenderer::CreateCommandBuffers()
 {
-    mCommandBuffers.resize(1);
+    std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers{};
+
     VkCommandBufferAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocInfo.commandPool = mCommandPool;
     allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocInfo.commandBufferCount = kMaxFramesInFlight;
 
-    allocInfo.commandBufferCount = static_cast<uint32_t>(mCommandBuffers.size());
+    VkResult result = vkAllocateCommandBuffers(mContext.GetDevice(), &allocInfo, commandBuffers.data());
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkAllocateCommandBuffers failed: {}", string_VkResult(result));
+        return false;
+    }
 
-    return vkAllocateCommandBuffers(mContext.GetDevice(), &allocInfo, mCommandBuffers.data()) == VK_SUCCESS;
+    for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
+    {
+        mFrames[i].commandBuffer = commandBuffers[i];
+    }
+
+    return true;
 }
 
 bool TriangleRenderer::CreateSyncObjects()
 {
+    VkDevice device = mContext.GetDevice();
+
     VkSemaphoreCreateInfo semaphoreInfo{};
     semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
 
@@ -453,20 +437,134 @@ bool TriangleRenderer::CreateSyncObjects()
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
-    return vkCreateSemaphore(mContext.GetDevice(), &semaphoreInfo, nullptr, &mImageAvailableSemaphore) == VK_SUCCESS
-        && vkCreateSemaphore(mContext.GetDevice(), &semaphoreInfo, nullptr, &mRenderFinishedSemaphore) == VK_SUCCESS
-        && vkCreateFence(mContext.GetDevice(), &fenceInfo, nullptr, &mInFlightFence) == VK_SUCCESS;
+    for(FrameData& frame : mFrames)
+    {
+        if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &frame.imageAvailable) != VK_SUCCESS)
+        {
+            spdlog::error("[Vulkan] Failed to create imageAvailable semaphore");
+            return false;
+        }
+
+        if (vkCreateFence(device, &fenceInfo, nullptr, &frame.inFlightFence) != VK_SUCCESS)
+        {
+            spdlog::error("[Vulkan] Failed to create inFlight fence");
+            return false;
+        }
+    }
+    
+    return CreateRenderFinishedSemaphores();
+}
+
+bool TriangleRenderer::CreateRenderFinishedSemaphores()
+{
+    VkSemaphoreCreateInfo semaphoreInfo{};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+    size_t imageCount = mContext.GetSwapchainImages().size();
+    mRenderFinished.resize(imageCount, VK_NULL_HANDLE);
+
+    for (VkSemaphore& semaphore : mRenderFinished)
+    {
+        if (vkCreateSemaphore(mContext.GetDevice(), &semaphoreInfo, nullptr, &semaphore) != VK_SUCCESS)
+        {
+            spdlog::error("[Vulkan] Failed to create renderFinished semaphore");
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void TriangleRenderer::DestroyFramebuffers()
+{
+    for (VkFramebuffer framebuffer : mFramebuffers)
+    {
+        if (framebuffer != VK_NULL_HANDLE)
+        {
+            vkDestroyFramebuffer(mContext.GetDevice(), framebuffer, nullptr);
+        }
+    }
+
+    mFramebuffers.clear();
+}
+
+void TriangleRenderer::DestroyRenderFinishedSemaphores()
+{
+    for (VkSemaphore& semaphore : mRenderFinished)
+    {
+        vkDestroySemaphore(mContext.GetDevice(), semaphore, nullptr);
+    }
+
+    mRenderFinished.clear();
+}
+
+bool TriangleRenderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _imageIndex)
+{
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+    VkResult result = vkBeginCommandBuffer(_commandBuffer, &beginInfo);
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkBeginCommandBuffer failed: {}", string_VkResult(result));
+        return false;
+    }
+
+    VkExtent2D extent = mContext.GetSwapchainExtent();
+
+    VkClearValue clearColor{};
+    clearColor.color = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+    
+    VkRenderPassBeginInfo renderPassInfo{};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    renderPassInfo.renderPass = mContext.GetRenderPass();
+    renderPassInfo.framebuffer = mFramebuffers[_imageIndex];
+    renderPassInfo.renderArea.offset = { 0, 0 };
+    renderPassInfo.renderArea.extent = extent;
+    renderPassInfo.clearValueCount = 1;
+    renderPassInfo.pClearValues = &clearColor;
+
+    vkCmdBeginRenderPass(_commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(_commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipeline);
+    
+    VkViewport viewport{};
+    viewport.width = static_cast<float>(extent.width);
+    viewport.height = static_cast<float>(extent.height);
+    viewport.maxDepth = 1.0f;
+    vkCmdSetViewport(_commandBuffer, 0, 1, &viewport);
+
+    VkRect2D scissor{};
+    scissor.extent = extent;
+    vkCmdSetScissor(_commandBuffer, 0, 1, &scissor);
+
+    VkBuffer vertexBuffers[] = { mVertexBuffer };
+    VkDeviceSize offsets[] = { 0 };
+    vkCmdBindVertexBuffers(_commandBuffer, 0, 1, vertexBuffers, offsets);
+
+    vkCmdDraw(_commandBuffer, static_cast<uint32_t>(mVertices.size()), 1, 0, 0);
+    
+    vkCmdEndRenderPass(_commandBuffer);
+
+    result = vkEndCommandBuffer(_commandBuffer);
+    if (result != VK_SUCCESS)
+    {
+        spdlog::error("[Vulkan] vkEndCommandBuffer failed: {}", string_VkResult(result));
+        return false;
+    }
+
+    return true;
 }
 
 bool TriangleRenderer::CreateVertexBuffer()
 {
     VkDevice device = mContext.GetDevice();
-    if (vertices.empty())
+    if (mVertices.empty())
     {
         return false;
     }
     
-    VkDeviceSize bufferSize = sizeof(vertices[0]) * vertices.size();
+    VkDeviceSize bufferSize = sizeof(mVertices[0]) * mVertices.size();
 
     // Create staging buffer (CPU-Visible)
     VkBuffer stagingBuffer = VK_NULL_HANDLE;
@@ -483,7 +581,7 @@ bool TriangleRenderer::CreateVertexBuffer()
     // Map and copy vertex data
     void* data = nullptr;
     vkMapMemory(device, stagingMemory, 0, bufferSize, 0, &data);
-    std::memcpy(data, vertices.data(), static_cast<size_t>(bufferSize));
+    std::memcpy(data, mVertices.data(), static_cast<size_t>(bufferSize));
     vkUnmapMemory(device, stagingMemory);
 
     // Create device-local vertex buffer
@@ -633,14 +731,6 @@ void TriangleRenderer::ReloadShadersAndPipeline()
         spdlog::error("[HotReload] Failed to recreate pipeline after shader compile.");
         return;
     }
-
-    // Re-record command buffers
-    vkFreeCommandBuffers(mContext.GetDevice(), 
-        mCommandPool, 
-        static_cast<uint32_t>(mCommandBuffers.size()), 
-        mCommandBuffers.data());
-
-    CreateCommandBuffers();
 
     // Write timestamps on successful reload
     std::error_code errorCode;

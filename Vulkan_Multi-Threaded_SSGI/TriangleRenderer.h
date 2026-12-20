@@ -4,6 +4,7 @@
 #include <glm/glm.hpp>
 #include "VulkanContext.h"
 #include "Helper.h"
+#include <array>
 
 struct Vertex
 {
@@ -26,6 +27,15 @@ public:
     void DrawFrame();
 
 private:
+    static constexpr uint32_t kMaxFramesInFlight = 2;
+
+    struct FrameData
+    {
+        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+        VkFence inFlightFence = VK_NULL_HANDLE;
+        VkSemaphore imageAvailable = VK_NULL_HANDLE;
+    };
+
     // Loads the SPIR-V shaders and builds the pipeline layout and graphics pipeline
     bool CreateGraphicsPipeline();
     // Creates one framebuffer per swapchain image view
@@ -36,8 +46,16 @@ private:
     bool CreateVertexBuffer();
     // Allocates the command buffer used to record each frame
     bool CreateCommandBuffers();
-    // Creates the image-available and render-finished semaphores and the in-flight fence
+    // Creates the per-frame fences and imageAvailable semaphores, plus the renderFinished semaphores
     bool CreateSyncObjects();
+
+    // Creates one renderFinished semaphore per swapchain image
+    bool CreateRenderFinishedSemaphores();
+    // Destroys the renderFinished semaphores and clears the list
+    void DestroyRenderFinishedSemaphores();
+
+    // Records the draw commands for one frame into the given command buffer
+    bool RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _imageIndex);
 
     // Compiles the GLSL shaders to SPIR-V with glslangValidator
     bool CompileShaders();
@@ -49,20 +67,19 @@ private:
     void DestroyFramebuffers();
     void RecreateSwapchain();
 
+    std::array<FrameData, kMaxFramesInFlight> mFrames{};
+    std::vector<VkSemaphore> mRenderFinished;
+    uint32_t mCurrentFrame = 0;
+
     VulkanContext&                  mContext;
     VkPipelineLayout                mPipelineLayout = VK_NULL_HANDLE;
     VkPipeline                      mPipeline = VK_NULL_HANDLE;
     VkCommandPool                   mCommandPool = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer>    mCommandBuffers;
     std::vector<VkFramebuffer>      mFramebuffers;
-    VkSemaphore                     mImageAvailableSemaphore = VK_NULL_HANDLE;
-    VkSemaphore                     mRenderFinishedSemaphore = VK_NULL_HANDLE;
-    VkFence                         mInFlightFence = VK_NULL_HANDLE;
-
     VkBuffer                        mVertexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory                  mVertexBufferMemory = VK_NULL_HANDLE;
 
-    std::vector<Vertex> vertices = {};
+    std::vector<Vertex> mVertices = {};
 
     // Variables for hot reload
     VkShaderModule vertModule = VK_NULL_HANDLE;
