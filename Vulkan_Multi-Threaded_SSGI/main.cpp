@@ -40,6 +40,11 @@ int Run()
 	}
 
 	TriangleRenderer renderer(vulkanContext);
+	if (!renderer.Initialize())
+	{
+		spdlog::error("[Renderer] Initilization failed");
+		return 0;
+	}
 
 	while (!window.ShouldClose())
 	{

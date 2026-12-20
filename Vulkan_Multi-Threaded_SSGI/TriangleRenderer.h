@@ -21,6 +21,8 @@ public:
     // Waits for the GPU, then destroys everything this renderer created
     ~TriangleRenderer();
 
+    // Creates all renderer resources; returns false if any step fails
+    bool Initialize();
     // Checks for shader changes and hot reloads the pipeline if needed
     void Update();
     // Acquires an image, records and submits the draw, then presents it

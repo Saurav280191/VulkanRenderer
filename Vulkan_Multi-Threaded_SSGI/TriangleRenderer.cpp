@@ -12,37 +12,6 @@
 TriangleRenderer::TriangleRenderer(VulkanContext& _context)
     : mContext(_context)
 {
-    // Find the shader files
-    auto shaderDir = std::filesystem::current_path() / "Resources" / "Shaders";
-    mVertShaderGlslPath = shaderDir / "triangle.vert";
-    mFragShaderGlslPath = shaderDir / "triangle.frag";
-    mVertShaderSpvPath = shaderDir / "triangle.vert.spv";
-    mFragShaderSpvPath = shaderDir / "triangle.frag.spv";
-
-    // Remember when the shader files were last saved
-    mLastVertTimestamp = std::filesystem::last_write_time(mVertShaderGlslPath);
-    mLastFragTimestamp = std::filesystem::last_write_time(mFragShaderGlslPath);
-
-    // Build the pipeline: how to draw
-    CreateGraphicsPipeline();
-    // Build the framebuffers: where to draw(one per swapchain)
-    CreateFramebuffers();
-    // Create the command pool: memory for command buffers
-    CreateCommandPool();
-
-    // Define the vertices
-    mVertices = {
-        {{0.0f, -0.5f}},
-        {{0.5f, 0.5f}},
-        {{-0.5f, 0.5f}} 
-    };
-
-    // Upload them to GPU buffers
-    CreateVertexBuffer();
-    // Allocate the command buffers that each frame records into
-    CreateCommandBuffers();
-    // Create the sync object: the semaphores and fence that make CPU, GPU, and screen take turns.
-    CreateSyncObjects();
 }
 
 TriangleRenderer::~TriangleRenderer()
@@ -71,31 +40,81 @@ TriangleRenderer::~TriangleRenderer()
     { 
         vkDestroyPipeline(mContext.GetDevice(), mPipeline, nullptr); 
     }
+bool TriangleRenderer::Initialize()
+{
+	// Find the shader files
+	auto shaderDir = std::filesystem::current_path() / "Resources" / "Shaders";
+	mVertShaderGlslPath = shaderDir / "triangle.vert";
+	mFragShaderGlslPath = shaderDir / "triangle.frag";
+	mVertShaderSpvPath = shaderDir / "triangle.vert.spv";
+	mFragShaderSpvPath = shaderDir / "triangle.frag.spv";
+
+	// Remember when the shader files were last saved
+	mLastVertTimestamp = std::filesystem::last_write_time(mVertShaderGlslPath);
+	mLastFragTimestamp = std::filesystem::last_write_time(mFragShaderGlslPath);
+
+	// Build the pipeline: how to draw
+	if (!CreateGraphicsPipeline())
+	{
+		return false;
+	}
+
+	// Build the framebuffers: where to draw(one per swapchain)
+	if (!CreateFramebuffers())
+	{
+		return false;
+	}
 
 	if (mPipelineLayout != VK_NULL_HANDLE) 
     { 
         vkDestroyPipelineLayout(mContext.GetDevice(), mPipelineLayout, nullptr); 
     }
+	// Create the command pool: memory for command buffers
+	if (!CreateCommandPool())
+	{
+		return false;
+	}
 
     if (vertModule != VK_NULL_HANDLE)
     {
         vkDestroyShaderModule(mContext.GetDevice(), vertModule, nullptr);
     }
+	// Define the vertices
+	mVertices = {
+		{{0.0f, -0.5f}},
+		{{0.5f, 0.5f}},
+		{{-0.5f, 0.5f}}
+	};
 
     if (fragModule != VK_NULL_HANDLE)
     {
         vkDestroyShaderModule(mContext.GetDevice(), fragModule, nullptr);
     }
+	// Upload them to GPU buffers
+	if (!CreateVertexBuffer())
+	{
+		return false;
+	}
 
     if (mVertexBuffer != VK_NULL_HANDLE)
     {
         vkDestroyBuffer(mContext.GetDevice(), mVertexBuffer, nullptr);
     }
+	// Allocate the command buffers that each frame records into
+	if (!CreateCommandBuffers())
+	{
+		return false;
+	}
 
     if (mVertexBufferMemory != VK_NULL_HANDLE)
     {
         vkFreeMemory(mContext.GetDevice(), mVertexBufferMemory, nullptr);
     }
+	// Create the sync object: the semaphores and fence that make CPU, GPU, and screen take turns.
+	if (!CreateSyncObjects())
+	{
+		return false;
+	}
 }
 
 void TriangleRenderer::Update()
