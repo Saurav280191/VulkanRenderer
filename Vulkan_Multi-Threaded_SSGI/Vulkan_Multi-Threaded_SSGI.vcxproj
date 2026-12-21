@@ -140,19 +140,19 @@
   <ItemGroup>
     <ClCompile Include="Helper.cpp" />
     <ClCompile Include="main.cpp" />
-    <ClCompile Include="TriangleRenderer.cpp" />
+    <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="VulkanContext.cpp" />
     <ClCompile Include="Window.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Helper.h" />
-    <ClInclude Include="TriangleRenderer.h" />
+    <ClInclude Include="Renderer.h" />
     <ClInclude Include="VulkanContext.h" />
     <ClInclude Include="Window.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Resources\Shaders\triangle.frag" />
-    <None Include="Resources\Shaders\triangle.vert" />
+    <None Include="Resources\Shaders\Basic.frag" />
+    <None Include="Resources\Shaders\Basic.vert" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

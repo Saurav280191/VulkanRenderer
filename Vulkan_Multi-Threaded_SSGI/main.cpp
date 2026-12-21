@@ -1,6 +1,6 @@
 #include "Window.h"
 #include "VulkanContext.h"
-#include "TriangleRenderer.h"
+#include "Renderer.h"
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -40,7 +40,7 @@ int Run()
 		return -1;
 	}
 
-	TriangleRenderer renderer(vulkanContext);
+	Renderer renderer(vulkanContext);
 	if (!renderer.Initialize())
 	{
 		spdlog::error("[Renderer] Initilization failed");

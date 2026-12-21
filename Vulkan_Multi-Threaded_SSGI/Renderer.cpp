@@ -1,6 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 
-#include "TriangleRenderer.h"
+#include "Renderer.h"
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -9,13 +9,13 @@
 #include <spdlog/spdlog.h>
 #include <vulkan/vk_enum_string_helper.h>
 
-TriangleRenderer::TriangleRenderer(VulkanContext& _context)
+Renderer::Renderer(VulkanContext& _context)
 	: mContext(_context)
 {
 
 }
 
-TriangleRenderer::~TriangleRenderer()
+Renderer::~Renderer()
 {
 	mContext.WaitIdle();
 
@@ -65,14 +65,20 @@ TriangleRenderer::~TriangleRenderer()
 	}
 }
 
-bool TriangleRenderer::Initialize()
+bool Renderer::Initialize()
 {
 	// Find the shader files
 	auto shaderDir = std::filesystem::current_path() / "Resources" / "Shaders";
-	mVertShaderGlslPath = shaderDir / "triangle.vert";
-	mFragShaderGlslPath = shaderDir / "triangle.frag";
-	mVertShaderSpvPath = shaderDir / "triangle.vert.spv";
-	mFragShaderSpvPath = shaderDir / "triangle.frag.spv";
+	mVertShaderGlslPath = shaderDir / "Basic.vert";
+	mFragShaderGlslPath = shaderDir / "Basic.frag";
+	mVertShaderSpvPath = shaderDir / "Basic.vert.spv";
+	mFragShaderSpvPath = shaderDir / "Basic.frag.spv";
+
+	if (!std::filesystem::exists(mVertShaderGlslPath) || !std::filesystem::exists(mFragShaderGlslPath))
+	{
+		spdlog::error("[Renderer] Shader files not found in {}", shaderDir.string());
+		return false;
+	}
 
 	// Remember when the shader files were last saved
 	mLastVertTimestamp = std::filesystem::last_write_time(mVertShaderGlslPath);
@@ -124,7 +130,7 @@ bool TriangleRenderer::Initialize()
 	return true;
 }
 
-void TriangleRenderer::Update()
+void Renderer::Update()
 {
 	// Make sure paths are not empty
 	if (mVertShaderGlslPath.empty() || mFragShaderGlslPath.empty())
@@ -156,7 +162,7 @@ void TriangleRenderer::Update()
 	spdlog::info("[HotReload] Shaders reloaded successfully.");
 }
 
-void TriangleRenderer::DrawFrame()
+void Renderer::DrawFrame()
 {
 	VkDevice device = mContext.GetDevice();
 	FrameData& frame = mFrames[mCurrentFrame];
@@ -248,7 +254,7 @@ void TriangleRenderer::DrawFrame()
 	mCurrentFrame = (mCurrentFrame + 1) % kMaxFramesInFlight;
 }
 
-void TriangleRenderer::RecreateSwapchain()
+void Renderer::RecreateSwapchain()
 {
 	mContext.WaitIdle();
 	DestroyFramebuffers();
@@ -267,7 +273,7 @@ void TriangleRenderer::RecreateSwapchain()
 	}
 }
 
-bool TriangleRenderer::CreateGraphicsPipeline()
+bool Renderer::CreateGraphicsPipeline()
 {
 	if (!Helper::Vulkan::Shader::LoadShaderModule(mContext.GetDevice(), mVertShaderSpvPath, vertModule))
 	{
@@ -403,7 +409,7 @@ bool TriangleRenderer::CreateGraphicsPipeline()
 	return pipelineResult == VK_SUCCESS;
 }
 
-bool TriangleRenderer::CreateFramebuffers()
+bool Renderer::CreateFramebuffers()
 {
 	mFramebuffers.resize(mContext.GetSwapchainImageViews().size());
 
@@ -428,7 +434,7 @@ bool TriangleRenderer::CreateFramebuffers()
 	return true;
 }
 
-bool TriangleRenderer::CreateCommandPool()
+bool Renderer::CreateCommandPool()
 {
 	VkCommandPoolCreateInfo poolInfo{};
 	poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -438,7 +444,7 @@ bool TriangleRenderer::CreateCommandPool()
 	return vkCreateCommandPool(mContext.GetDevice(), &poolInfo, nullptr, &mCommandPool) == VK_SUCCESS;
 }
 
-bool TriangleRenderer::CreateCommandBuffers()
+bool Renderer::CreateCommandBuffers()
 {
 	std::array<VkCommandBuffer, kMaxFramesInFlight> commandBuffers{};
 
@@ -463,7 +469,7 @@ bool TriangleRenderer::CreateCommandBuffers()
 	return true;
 }
 
-bool TriangleRenderer::CreateSyncObjects()
+bool Renderer::CreateSyncObjects()
 {
 	VkDevice device = mContext.GetDevice();
 
@@ -472,6 +478,7 @@ bool TriangleRenderer::CreateSyncObjects()
 
 	VkFenceCreateInfo fenceInfo{};
 	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	// Start signaled so the first frame's vkWaitForFences() returns immediately
 	fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
 
 	for (FrameData& frame : mFrames)
@@ -492,7 +499,7 @@ bool TriangleRenderer::CreateSyncObjects()
 	return CreateRenderFinishedSemaphores();
 }
 
-bool TriangleRenderer::CreateRenderFinishedSemaphores()
+bool Renderer::CreateRenderFinishedSemaphores()
 {
 	VkSemaphoreCreateInfo semaphoreInfo{};
 	semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -512,7 +519,7 @@ bool TriangleRenderer::CreateRenderFinishedSemaphores()
 	return true;
 }
 
-void TriangleRenderer::DestroyFramebuffers()
+void Renderer::DestroyFramebuffers()
 {
 	for (VkFramebuffer framebuffer : mFramebuffers)
 	{
@@ -525,7 +532,7 @@ void TriangleRenderer::DestroyFramebuffers()
 	mFramebuffers.clear();
 }
 
-void TriangleRenderer::DestroyRenderFinishedSemaphores()
+void Renderer::DestroyRenderFinishedSemaphores()
 {
 	for (VkSemaphore& semaphore : mRenderFinished)
 	{
@@ -535,7 +542,7 @@ void TriangleRenderer::DestroyRenderFinishedSemaphores()
 	mRenderFinished.clear();
 }
 
-bool TriangleRenderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _imageIndex)
+bool Renderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _imageIndex)
 {
 	VkCommandBufferBeginInfo beginInfo{};
 	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -593,7 +600,7 @@ bool TriangleRenderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint3
 	return true;
 }
 
-bool TriangleRenderer::CreateVertexBuffer()
+bool Renderer::CreateVertexBuffer()
 {
 	VkDevice device = mContext.GetDevice();
 	if (mVertices.empty())
@@ -674,7 +681,7 @@ bool TriangleRenderer::CreateVertexBuffer()
 	return true;
 }
 
-bool TriangleRenderer::CompileShaders()
+bool Renderer::CompileShaders()
 {
 	std::string out;
 	auto absVert = std::filesystem::absolute(mVertShaderGlslPath).string();
@@ -713,7 +720,7 @@ bool TriangleRenderer::CompileShaders()
 	return true;
 }
 
-bool TriangleRenderer::CheckShaderTimestamps()
+bool Renderer::CheckShaderTimestamps()
 {
 	std::error_code errorCode;
 	auto vertWriteTime = std::filesystem::last_write_time(mVertShaderGlslPath, errorCode);
@@ -731,7 +738,7 @@ bool TriangleRenderer::CheckShaderTimestamps()
 	return (vertWriteTime != mLastVertTimestamp) || (fragWriteTime != mLastFragTimestamp);
 }
 
-void TriangleRenderer::ReloadShadersAndPipeline()
+void Renderer::ReloadShadersAndPipeline()
 {
 	// Wait for GPU
 	mContext.WaitIdle();

@@ -13,13 +13,13 @@ struct Vertex
     // float color[3];
 };
 
-class TriangleRenderer
+class Renderer
 {
 public:
     // Creates the pipeline, framebuffers, commands, vertex buffer and sync objects
-    explicit TriangleRenderer(VulkanContext& _context);
+    explicit Renderer(VulkanContext& _context);
     // Waits for the GPU, then destroys everything this renderer created
-    ~TriangleRenderer();
+    ~Renderer();
 
     // Creates all renderer resources; returns false if any step fails
     bool Initialize();
