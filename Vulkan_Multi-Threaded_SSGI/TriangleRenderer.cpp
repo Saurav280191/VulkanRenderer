@@ -120,6 +120,8 @@ bool TriangleRenderer::Initialize()
 	{
 		return false;
 	}
+
+	return true;
 }
 
 void TriangleRenderer::Update()

@@ -55,3 +55,8 @@ void Window::FramebufferResizeCallback(GLFWwindow* _window, int _width, int _hei
 	Window* self = static_cast<Window*>(glfwGetWindowUserPointer(_window));
 	self->mResized = true;
 }
+
+void Window::SetTitle(const std::string& _title)
+{
+	glfwSetWindowTitle(mWindowPtr, _title.c_str());
+}

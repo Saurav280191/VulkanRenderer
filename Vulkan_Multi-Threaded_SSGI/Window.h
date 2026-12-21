@@ -30,7 +30,9 @@ public:
 	bool WasResized() const { return mResized; }
 	void ResetResizedFlag() { mResized = false; }
 
+	void SetTitle(const std::string& _title);
 private:
+
 	int mWidth;
 	int mHeight;
 	std::string mTitle;
