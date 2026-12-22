@@ -5,12 +5,15 @@
 #include "VulkanContext.h"
 #include "Helper.h"
 #include <array>
+#include "Geometry.h"
 
-struct Vertex
+struct Mesh
 {
-    float pos[2];
-    // TODO: Add color later
-    // float color[3];
+    VkBuffer vertexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory vertexMemory = VK_NULL_HANDLE;
+    VkBuffer indexBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory indexMemory = VK_NULL_HANDLE;
+    uint32_t indexCount = 0;
 };
 
 class Renderer
@@ -28,6 +31,8 @@ public:
     // Acquires an image, records and submits the draw, then presents it
     void DrawFrame();
 
+    // Uploads the mesh to draw, replacing any previous one
+    bool SetMesh(const MeshData& _data);
 private:
     static constexpr uint32_t kMaxFramesInFlight = 2;
 
@@ -44,8 +49,11 @@ private:
     bool CreateFramebuffers();
     // Creates the command pool of the graphics queue family
     bool CreateCommandPool();
+    
     // Uploads the vertices to a device-local buffer through a staging buffer
-    bool CreateVertexBuffer();
+    bool CreateDeviceLocalBuffer(const void* _data, VkDeviceSize _size, VkBufferUsageFlags _usage,
+        VkBuffer& _buffer, VkDeviceMemory& _memory);
+
     // Allocates the command buffer used to record each frame
     bool CreateCommandBuffers();
     // Creates the per-frame fences and imageAvailable semaphores, plus the renderFinished semaphores
@@ -69,6 +77,12 @@ private:
     void DestroyFramebuffers();
     void RecreateSwapchain();
 
+    // Uploads mesh data to device-local vertex and index buffers
+    bool UploadMesh(const MeshData& _data, Mesh& _mesh);
+
+    // Destroys the vertex and index buffers of a mesh
+    void DestroyMesh(Mesh& _mesh);
+
     std::array<FrameData, kMaxFramesInFlight> mFrames{};
     std::vector<VkSemaphore> mRenderFinished;
     uint32_t mCurrentFrame = 0;
@@ -78,10 +92,8 @@ private:
     VkPipeline                      mPipeline = VK_NULL_HANDLE;
     VkCommandPool                   mCommandPool = VK_NULL_HANDLE;
     std::vector<VkFramebuffer>      mFramebuffers;
-    VkBuffer                        mVertexBuffer = VK_NULL_HANDLE;
-    VkDeviceMemory                  mVertexBufferMemory = VK_NULL_HANDLE;
 
-    std::vector<Vertex> mVertices = {};
+    Mesh mMesh;
 
     // Variables for hot reload
     VkShaderModule vertModule = VK_NULL_HANDLE;

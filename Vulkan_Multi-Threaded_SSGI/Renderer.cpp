@@ -18,50 +18,44 @@ Renderer::Renderer(VulkanContext& _context)
 Renderer::~Renderer()
 {
 	mContext.WaitIdle();
-
-	DestroyFramebuffers();
+	
+	VkDevice device = mContext.GetDevice();
 
 	for (FrameData& frame : mFrames)
 	{
-		vkDestroySemaphore(mContext.GetDevice(), frame.imageAvailable, nullptr);
-		vkDestroyFence(mContext.GetDevice(), frame.inFlightFence, nullptr);
+		vkDestroySemaphore(device, frame.imageAvailable, nullptr);
+		vkDestroyFence(device, frame.inFlightFence, nullptr);
 	}
 
 	DestroyRenderFinishedSemaphores();
+	
+	DestroyMesh(mMesh);
 
 	if (mCommandPool != VK_NULL_HANDLE)
 	{
-		vkDestroyCommandPool(mContext.GetDevice(), mCommandPool, nullptr);
+		vkDestroyCommandPool(device, mCommandPool, nullptr);
 	}
+	
+	DestroyFramebuffers();
 
 	if (mPipeline != VK_NULL_HANDLE)
 	{
-		vkDestroyPipeline(mContext.GetDevice(), mPipeline, nullptr);
+		vkDestroyPipeline(device, mPipeline, nullptr);
 	}
 
 	if (mPipelineLayout != VK_NULL_HANDLE)
 	{
-		vkDestroyPipelineLayout(mContext.GetDevice(), mPipelineLayout, nullptr);
+		vkDestroyPipelineLayout(device, mPipelineLayout, nullptr);
 	}
 
 	if (vertModule != VK_NULL_HANDLE)
 	{
-		vkDestroyShaderModule(mContext.GetDevice(), vertModule, nullptr);
+		vkDestroyShaderModule(device, vertModule, nullptr);
 	}
 
 	if (fragModule != VK_NULL_HANDLE)
 	{
-		vkDestroyShaderModule(mContext.GetDevice(), fragModule, nullptr);
-	}
-
-	if (mVertexBuffer != VK_NULL_HANDLE)
-	{
-		vkDestroyBuffer(mContext.GetDevice(), mVertexBuffer, nullptr);
-	}
-
-	if (mVertexBufferMemory != VK_NULL_HANDLE)
-	{
-		vkFreeMemory(mContext.GetDevice(), mVertexBufferMemory, nullptr);
+		vkDestroyShaderModule(device, fragModule, nullptr);
 	}
 }
 
@@ -98,19 +92,6 @@ bool Renderer::Initialize()
 
 	// Create the command pool: memory for command buffers
 	if (!CreateCommandPool())
-	{
-		return false;
-	}
-
-	// Define the vertices
-	mVertices = {
-		{{0.0f, -0.5f}},
-		{{0.5f, 0.5f}},
-		{{-0.5f, 0.5f}}
-	};
-
-	// Upload them to GPU buffers
-	if (!CreateVertexBuffer())
 	{
 		return false;
 	}
@@ -254,6 +235,13 @@ void Renderer::DrawFrame()
 	mCurrentFrame = (mCurrentFrame + 1) % kMaxFramesInFlight;
 }
 
+bool Renderer::SetMesh(const MeshData& _data)
+{
+	mContext.WaitIdle();
+	DestroyMesh(mMesh);
+	return UploadMesh(_data, mMesh);
+}
+
 void Renderer::RecreateSwapchain()
 {
 	mContext.WaitIdle();
@@ -271,6 +259,61 @@ void Renderer::RecreateSwapchain()
 		DestroyRenderFinishedSemaphores();
 		CreateRenderFinishedSemaphores();
 	}
+}
+
+void Renderer::DestroyMesh(Mesh& _mesh)
+{
+	VkDevice device = mContext.GetDevice();
+
+	if (_mesh.vertexBuffer != VK_NULL_HANDLE)
+	{
+		vkDestroyBuffer(device, _mesh.vertexBuffer, nullptr);
+	}
+
+	if (_mesh.vertexMemory != VK_NULL_HANDLE)
+	{
+		vkFreeMemory(device, _mesh.vertexMemory, nullptr);
+	}
+
+	if (_mesh.indexBuffer != VK_NULL_HANDLE)
+	{
+		vkDestroyBuffer(device, _mesh.indexBuffer, nullptr);
+	}
+
+	if (_mesh.indexMemory != VK_NULL_HANDLE)
+	{
+		vkFreeMemory(device, _mesh.indexMemory, nullptr);
+	}
+
+	_mesh = Mesh{};
+}
+
+
+bool Renderer::UploadMesh(const MeshData& _data, Mesh& _mesh)
+{
+	if (_data.vertices.empty() || _data.indices.empty())
+	{
+		spdlog::error("[Renderer] UploadMesh: mesh data is empty");
+		return false;
+	}
+
+	VkDeviceSize vertexSize = sizeof(Vertex) * _data.vertices.size();
+	if (!CreateDeviceLocalBuffer(_data.vertices.data(), vertexSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+		_mesh.vertexBuffer, _mesh.vertexMemory))
+	{
+		return false;
+	}
+
+	VkDeviceSize indexSize = sizeof(uint32_t) * _data.indices.size();
+	if (!CreateDeviceLocalBuffer(_data.indices.data(), indexSize, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, 
+		_mesh.indexBuffer, _mesh.indexMemory))
+	{
+		DestroyMesh(_mesh);
+		return false;
+	}
+
+	_mesh.indexCount = static_cast<uint32_t>(_data.indices.size());
+	return true;
 }
 
 bool Renderer::CreateGraphicsPipeline()
@@ -335,18 +378,23 @@ bool Renderer::CreateGraphicsPipeline()
 	bindingDesc.stride = sizeof(Vertex);
 	bindingDesc.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
 
-	VkVertexInputAttributeDescription attributeDesc{};
-	attributeDesc.binding = 0;
-	attributeDesc.location = 0;
-	attributeDesc.format = VK_FORMAT_R32G32_SFLOAT;
-	attributeDesc.offset = offsetof(Vertex, pos);
+	std::array<VkVertexInputAttributeDescription, 2> attributeDescs{};
+	attributeDescs[0].binding = 0;
+	attributeDescs[0].location = 0;
+	attributeDescs[0].format = VK_FORMAT_R32G32B32_SFLOAT;
+	attributeDescs[0].offset = offsetof(Vertex, position);
+
+	attributeDescs[1].binding = 0;
+	attributeDescs[1].location = 1;
+	attributeDescs[1].format = VK_FORMAT_R32G32B32_SFLOAT;
+	attributeDescs[1].offset = offsetof(Vertex, color);
 
 	VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
 	vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
 	vertexInputInfo.vertexBindingDescriptionCount = 1;
 	vertexInputInfo.pVertexBindingDescriptions = &bindingDesc;
-	vertexInputInfo.vertexAttributeDescriptionCount = 1;
-	vertexInputInfo.pVertexAttributeDescriptions = &attributeDesc;
+	vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescs.size());
+	vertexInputInfo.pVertexAttributeDescriptions = attributeDescs.data();
 
 	VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
 	inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -370,7 +418,7 @@ bool Renderer::CreateGraphicsPipeline()
 	rasterizer.rasterizerDiscardEnable = VK_FALSE;
 	rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
 	rasterizer.lineWidth = 1.0f;
-	rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
+	rasterizer.cullMode = VK_CULL_MODE_NONE;// VK_CULL_MODE_BACK_BIT;
 	rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
 	rasterizer.depthBiasEnable = VK_FALSE;
 
@@ -582,11 +630,15 @@ bool Renderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _ima
 	scissor.extent = extent;
 	vkCmdSetScissor(_commandBuffer, 0, 1, &scissor);
 
-	VkBuffer vertexBuffers[] = { mVertexBuffer };
-	VkDeviceSize offsets[] = { 0 };
-	vkCmdBindVertexBuffers(_commandBuffer, 0, 1, vertexBuffers, offsets);
+	if (mMesh.indexCount > 0)
+	{
+		VkBuffer vertexBuffers[] = { mMesh.vertexBuffer };
+		VkDeviceSize offsets[] = { 0 };
+		vkCmdBindVertexBuffers(_commandBuffer, 0, 1, vertexBuffers, offsets);
+		vkCmdBindIndexBuffer(_commandBuffer, mMesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
-	vkCmdDraw(_commandBuffer, static_cast<uint32_t>(mVertices.size()), 1, 0, 0);
+		vkCmdDrawIndexed(_commandBuffer, mMesh.indexCount, 1, 0, 0, 0);
+	}
 
 	vkCmdEndRenderPass(_commandBuffer);
 
@@ -600,20 +652,15 @@ bool Renderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _ima
 	return true;
 }
 
-bool Renderer::CreateVertexBuffer()
+bool Renderer::CreateDeviceLocalBuffer(const void* _data, VkDeviceSize _size, VkBufferUsageFlags _usage,
+	VkBuffer& _buffer, VkDeviceMemory& _memory)
 {
 	VkDevice device = mContext.GetDevice();
-	if (mVertices.empty())
-	{
-		return false;
-	}
 
-	VkDeviceSize bufferSize = sizeof(mVertices[0]) * mVertices.size();
-
-	// Create staging buffer (CPU-Visible)
+	// Create staging buffer
 	VkBuffer stagingBuffer = VK_NULL_HANDLE;
 	VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
-	if (!mContext.CreateBuffer(bufferSize,
+	if (!mContext.CreateBuffer(_size,
 		VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
 		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
 		stagingBuffer,
@@ -622,63 +669,88 @@ bool Renderer::CreateVertexBuffer()
 		return false;
 	}
 
-	// Map and copy vertex data
-	void* data = nullptr;
-	vkMapMemory(device, stagingMemory, 0, bufferSize, 0, &data);
-	std::memcpy(data, mVertices.data(), static_cast<size_t>(bufferSize));
-	vkUnmapMemory(device, stagingMemory);
-
-	// Create device-local vertex buffer
-	if (!mContext.CreateBuffer(bufferSize,
-		VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-		mVertexBuffer,
-		mVertexBufferMemory))
+	void* mapped = nullptr;
+	if (vkMapMemory(device, stagingMemory, 0, _size, 0, &mapped) != VK_SUCCESS)
 	{
 		vkDestroyBuffer(device, stagingBuffer, nullptr);
 		vkFreeMemory(device, stagingMemory, nullptr);
 		return false;
 	}
+	std::memcpy(mapped, _data, static_cast<size_t>(_size));
+	vkUnmapMemory(device, stagingMemory);
 
-	// Copy staging -> vertex buffer using a one-time command buffer
-	VkCommandBufferAllocateInfo allocInfo{};
-	allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-	allocInfo.commandPool = mCommandPool;
-	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-	allocInfo.commandBufferCount = 1;
+	bool success = false;
+	VkCommandBuffer cmd = VK_NULL_HANDLE;
 
-	VkCommandBuffer cmd;
-	if (vkAllocateCommandBuffers(device, &allocInfo, &cmd) != VK_SUCCESS)
+	// Map and copy vertex data
+	void* data = nullptr;
+	vkMapMemory(device, stagingMemory, 0, _size, 0, &data);
+	std::memcpy(data, _data, static_cast<size_t>(_size));
+	vkUnmapMemory(device, stagingMemory);
+
+	// Create device-local vertex buffer
+	if (mContext.CreateBuffer(_size,
+		VK_BUFFER_USAGE_TRANSFER_DST_BIT | _usage,
+		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+		_buffer,
+		_memory))
 	{
-		return false;
+		// Copy staging -> vertex buffer using a one-time command buffer
+		VkCommandBufferAllocateInfo allocInfo{};
+		allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+		allocInfo.commandPool = mCommandPool;
+		allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+		allocInfo.commandBufferCount = 1;
+
+		if (vkAllocateCommandBuffers(device, &allocInfo, &cmd) == VK_SUCCESS)
+		{
+			VkCommandBufferBeginInfo beginInfo{};
+			beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+			beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+			vkBeginCommandBuffer(cmd, &beginInfo);
+
+			VkBufferCopy copyRegion{};
+			copyRegion.size = _size;
+			vkCmdCopyBuffer(cmd, stagingBuffer, _buffer, 1, &copyRegion);
+
+			vkEndCommandBuffer(cmd);
+
+			VkSubmitInfo submitInfo{};
+			submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+			submitInfo.commandBufferCount = 1;
+			submitInfo.pCommandBuffers = &cmd;
+
+			if (vkQueueSubmit(mContext.GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE) == VK_SUCCESS)
+			{
+				vkQueueWaitIdle(mContext.GetGraphicsQueue());
+				success = true;
+			}
+
+			vkFreeCommandBuffers(device, mCommandPool, 1, &cmd);
+		}
 	}
 
-	VkCommandBufferBeginInfo beginInfo{};
-	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-	vkBeginCommandBuffer(cmd, &beginInfo);
-
-	VkBufferCopy copyRegion{};
-	copyRegion.srcOffset = 0;
-	copyRegion.dstOffset = 0;
-	copyRegion.size = bufferSize;
-	vkCmdCopyBuffer(cmd, stagingBuffer, mVertexBuffer, 1, &copyRegion);
-
-	vkEndCommandBuffer(cmd);
-
-	VkSubmitInfo submitInfo{};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &cmd;
-
-	vkQueueSubmit(mContext.GetGraphicsQueue(), 1, &submitInfo, VK_NULL_HANDLE);
-	vkQueueWaitIdle(mContext.GetGraphicsQueue());
-
-	vkFreeCommandBuffers(device, mCommandPool, 1, &cmd);
 	vkDestroyBuffer(device, stagingBuffer, nullptr);
 	vkFreeMemory(device, stagingMemory, nullptr);
 
-	return true;
+	if (!success)
+	{
+		spdlog::error("[Vulkan] Failed to upload device-local buffer");
+		
+		if (_buffer != VK_NULL_HANDLE)
+		{
+			vkDestroyBuffer(device, _buffer, nullptr);
+			_buffer = VK_NULL_HANDLE;
+		}
+
+		if (_memory != VK_NULL_HANDLE)
+		{
+			vkFreeMemory(device, _memory, nullptr);
+			_memory = VK_NULL_HANDLE;
+		}
+	}
+
+	return success;
 }
 
 bool Renderer::CompileShaders()

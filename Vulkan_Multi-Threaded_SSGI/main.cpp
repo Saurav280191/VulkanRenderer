@@ -46,6 +46,12 @@ int Run()
 		spdlog::error("[Renderer] Initilization failed");
 		return 0;
 	}
+
+	if (!renderer.SetMesh(CreateCubeMeshData()))
+	{
+		spdlog::error("[Renderer] Failed to upload cube mesh");
+		return 1;
+	}
 	
 	double lastTime = glfwGetTime();
 	uint32_t frameCount = 0;
