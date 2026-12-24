@@ -446,7 +446,7 @@ bool Renderer::CreateGraphicsPipeline()
 
 	VkGraphicsPipelineCreateInfo pipelineInfo{};
 	pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-	pipelineInfo.stageCount = 2;
+	pipelineInfo.stageCount = static_cast<uint32_t>(std::size(shaderStages));
 	pipelineInfo.pStages = shaderStages;
 	pipelineInfo.pVertexInputState = &vertexInputInfo;
 	pipelineInfo.pInputAssemblyState = &inputAssembly;
@@ -458,8 +458,14 @@ bool Renderer::CreateGraphicsPipeline()
 	pipelineInfo.layout = mPipelineLayout;
 	pipelineInfo.renderPass = mContext.GetRenderPass();
 	pipelineInfo.subpass = 0;
-
-	VkResult pipelineResult = vkCreateGraphicsPipelines(mContext.GetDevice(), VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &mPipeline);
+	
+	VkResult pipelineResult = vkCreateGraphicsPipelines(
+		mContext.GetDevice(),	// VkDevice                                    device,
+		VK_NULL_HANDLE,			// VkPipelineCache                             pipelineCache,
+		1,						// uint32_t                                    createInfoCount,
+		&pipelineInfo,			// const VkGraphicsPipelineCreateInfo*         pCreateInfos,
+		nullptr,				// const VkAllocationCallbacks*                pAllocator,
+		&mPipeline);			// VkPipeline*                                 pPipelines
 
 	return pipelineResult == VK_SUCCESS;
 }
