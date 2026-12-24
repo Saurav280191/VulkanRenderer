@@ -288,7 +288,6 @@ void Renderer::DestroyMesh(Mesh& _mesh)
 	_mesh = Mesh{};
 }
 
-
 bool Renderer::UploadMesh(const MeshData& _data, Mesh& _mesh)
 {
 	if (_data.vertices.empty() || _data.indices.empty())
@@ -341,8 +340,16 @@ bool Renderer::CreateGraphicsPipeline()
 		mPipelineLayout = VK_NULL_HANDLE;
 	}
 
+	VkPushConstantRange pushRange{};
+	pushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+	pushRange.offset = 0;
+	pushRange.size = sizeof(PushConstants);
+
 	VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
 	pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+	pipelineLayoutInfo.pushConstantRangeCount = 1;
+	pipelineLayoutInfo.pPushConstantRanges = &pushRange;
+
 	if (vkCreatePipelineLayout(mContext.GetDevice(), &pipelineLayoutInfo, nullptr, &mPipelineLayout) != VK_SUCCESS)
 	{
 		// Cleanup shader modules on failure
@@ -418,8 +425,8 @@ bool Renderer::CreateGraphicsPipeline()
 	rasterizer.rasterizerDiscardEnable = VK_FALSE;
 	rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
 	rasterizer.lineWidth = 1.0f;
-	rasterizer.cullMode = VK_CULL_MODE_NONE;// VK_CULL_MODE_BACK_BIT;
-	rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
+	rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
+	rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 	rasterizer.depthBiasEnable = VK_FALSE;
 
 	VkPipelineMultisampleStateCreateInfo multisampling{};
@@ -636,6 +643,21 @@ bool Renderer::RecordCommandBuffer(VkCommandBuffer _commandBuffer, uint32_t _ima
 		VkDeviceSize offsets[] = { 0 };
 		vkCmdBindVertexBuffers(_commandBuffer, 0, 1, vertexBuffers, offsets);
 		vkCmdBindIndexBuffer(_commandBuffer, mMesh.indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+
+		float time = std::chrono::duration<float>(std::chrono::steady_clock::now() - mStartTime).count();
+
+		glm::mat4 model = glm::rotate(glm::mat4(1.0f), time * glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		model = glm::rotate(model, time * glm::radians(25.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+
+		glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+
+		float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
+		glm::mat4 proj = glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f);
+		proj[1][1] *= -1.0f;// Vulkan's screen Y points down and GLM assumes up
+
+		PushConstants push{};
+		push.mvp = proj * view * model;
+		vkCmdPushConstants(_commandBuffer, mPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(PushConstants), &push);
 
 		vkCmdDrawIndexed(_commandBuffer, mMesh.indexCount, 1, 0, 0, 0);
 	}

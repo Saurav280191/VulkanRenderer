@@ -6,6 +6,8 @@
 #include "Helper.h"
 #include <array>
 #include "Geometry.h"
+#include <glm/gtc/matrix_transform.hpp>
+#include <chrono>
 
 struct Mesh
 {
@@ -14,6 +16,11 @@ struct Mesh
     VkBuffer indexBuffer = VK_NULL_HANDLE;
     VkDeviceMemory indexMemory = VK_NULL_HANDLE;
     uint32_t indexCount = 0;
+};
+
+struct PushConstants
+{
+    glm::mat4 mvp;
 };
 
 class Renderer
@@ -106,4 +113,6 @@ private:
 
     std::filesystem::file_time_type mLastVertTimestamp;
     std::filesystem::file_time_type mLastFragTimestamp;
+
+    std::chrono::steady_clock::time_point mStartTime = std::chrono::steady_clock::now();
 };
